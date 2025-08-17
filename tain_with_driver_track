@@ -1,0 +1,64 @@
+import fastf1
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn .ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error
+import numpy as np
+pd.set_option('display.max_columns', None)
+fastf1.Cache.enable_cache('./cache')
+schedule = fastf1.get_event_schedule(2023)
+
+all_races_data = []
+
+print("Starting data processing for the 2023 season...")
+for index, event in schedule.iterrows():
+    # We'll focus on conventional race weekends for consistency
+    if event['EventFormat'] == 'conventional':
+        try:
+            print(f"Processing {event['EventName']}...")
+            session = fastf1.get_session(event['EventDate'].year, event['EventName'], 'R')
+            session.load(telemetry=False, weather=False, messages=False)
+            all_races_data.append(session.results)
+        except Exception as e:
+            print(f" could not load data for {event['EventName']}: {e}")
+
+if not all_races_data:
+            print("No data was loaded.Exiting.")
+else:
+            combined_data = pd.concat(all_races_data, ignore_index=True)
+
+            data = combined_data.dropna(subset=['Position', 'GridPosition']).copy()
+            data['Position'] = pd.to_numeric(data['Position'])
+            data['GridPosition'] = pd.to_numeric(data['GridPosition'])
+
+            data_encoded = pd.get_dummies(data, columns=['TeamName'])
+
+            features_to_use = ['GridPosition'] + [col for col in data_encoded.columns if 'TeamName_' in col]
+            X = data_encoded[features_to_use + ['DriverNumber']]
+            y = data_encoded['Position']
+
+            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+            
+            train_df = pd.concat([X_train,y_train], axis=1)
+            driver_performance = train_df.groupby('DriverNumber').apply(lambda x: (x['GridPosition']- x['Position']).mean())
+
+            X_train['DriverSkill'] = X_train['DriverNumber'].map(driver_performance)
+            X_test['DriverSkill'] = X_test['DriverNumber'].map(driver_performance)
+
+            X_train.fillna(0, inplace=True)
+            X_test.fillna(0, inplace=True)
+
+            X_train = X_train.drop(columns=['DriverNumber'])
+            X_test = X_test.drop(columns=['DriverNumber'])
+
+            model = RandomForestRegressor(n_estimators=100,random_state=42)
+            model.fit(X_train, y_train)
+
+            predictions = model.predict(X_test)
+            mae = mean_absolute_error(y_test,predictions)
+
+            print("-" *  30)
+            print(f"Final MAE with Engineered 'Skill' Feature:{mae:.2f}")
+            print("-"* 30)
+
+           
